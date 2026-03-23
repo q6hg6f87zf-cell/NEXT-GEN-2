@@ -1164,12 +1164,21 @@ if (r <= 19) return {label:"★ STRONG HIT",desc:"Success + bonus effect.",bg:"r
 return {label:"⚡ CRITICAL!",desc:"LEGENDARY. ANNOUNCE IT.",bg:"rgba(60,10,100,0.95)",glow:"#ce93d8"};
 }
 function getPlayerStats(p) {
-const base = CLASS_BASE_STATS[p.cls] || {STR:5,DEF:5,INT:5,WIS:5,SPD:5,CHA:5,LCK:5};
-const trait = TRAIT_TIERS.find(t => t.level === p.traitLevel);
-const bonus = trait ? trait.bonus : 0;
-const primary = PRIMARY_STAT[p.cls] || "STR";
-return Object.fromEntries(Object.entries(base).map(([k,v]) => [k, k === primary ? v + bonus : v]));
+  const base = CLASS_BASE_STATS[p.cls] || {STR:5,DEF:5,INT:5,WIS:5,SPD:5,CHA:5,LCK:5};
+  const trait = TRAIT_TIERS.find(t => t.level === p.traitLevel);
+  const traitBonus = trait ? trait.bonus : 0;
+  const raceStats = p.race && RACES[p.race] ? RACES[p.race].stats : {STR:0,DEF:0,INT:0,WIS:0,SPD:0,CHA:0,LCK:0};
+  const primary = PRIMARY_STAT[p.cls] || "STR";
+  
+  let finalStats = {};
+  for (let s in base) {
+     let calc = base[s] + raceStats[s] + (s === primary ? traitBonus : 0);
+     // If GM has overridden this stat, use the override. Otherwise, use calculated math.
+     finalStats[s] = (p.statOverrides && p.statOverrides[s] !== undefined) ? p.statOverrides[s] : calc;
+  }
+  return finalStats;
 }
+
 function rangeLabel(r) { return r[0] === r[1] ? String(r[0]) : r[0]+'-'+r[1]; }
 
 // ═══════════════════════════════════════════════════
@@ -1252,6 +1261,20 @@ function addLog(entry) {
 function updatePlayer(id, updates) {
   const idx = STATE.players.findIndex(p => p.id === id);
   if (idx > -1) { STATE.players[idx] = {...STATE.players[idx], ...updates}; save('players', STATE.players); }
+}
+function overrideStat(id, stat, val) {
+  const p = STATE.players.find(x => x.id === id);
+  if(!p) return;
+  if(!p.statOverrides) p.statOverrides = {};
+  
+  if(val === '' || val === null) {
+    delete p.statOverrides[stat]; // Clears the override, reverts to auto-math
+    addLog({type:'note', who:p.charname, what:`Cleared GM Override for ${stat}. Reverted to auto-calc.`});
+  } else {
+    p.statOverrides[stat] = parseInt(val);
+    addLog({type:'note', who:p.charname, what:`GM Override: ${stat} manually set to ${val}.`});
+  }
+  saveAll(); render();
 }
 
 function adjHP(id, delta) {
@@ -1382,9 +1405,24 @@ return`<div class="modal-box">
     </div> 
     <div style="height:1px;background:linear-gradient(90deg,transparent,var(--border),transparent);margin-bottom:10px"></div> 
     <div style="font-size:0.6rem;color:var(--dim);text-transform:uppercase;letter-spacing:2px;margin-bottom:8px;font-family:Arial,sans-serif">Character Stats</div> 
-    <div class="stat-grid"> 
-      ${Object.entries(stats).map(([s,v])=>{const c=STAT_COLORS[s];const pct2=Math.min(100,(v/12)*100);return`<div><div class="stat-label"><span style="color:${c};font-weight:bold">${FULL[s]||s}</span><span style="font-size:0.85rem;font-weight:bold;color:${c}">${v}</span></div><div class="stat-bar-wrap" style="height:5px"><div class="stat-bar" style="width:${pct2}%;background:${c};box-shadow:0 0 5px ${c}60"></div></div></div>`;}).join('')} 
+      <div class="stat-grid"> 
+      ${Object.entries(stats).map(([s,v])=>{
+        const c=STAT_COLORS[s];
+        const pct2=Math.min(100,(v/12)*100);
+        const isOverridden = p.statOverrides && p.statOverrides[s] !== undefined;
+        return`<div>
+          <div class="stat-label" style="align-items:center">
+            <span style="color:${c};font-weight:bold">${FULL[s]||s}</span>
+            <div style="display:flex;align-items:center;gap:4px">
+              ${isOverridden ? `<span style="font-size:0.5rem;color:var(--gold);background:rgba(255,213,79,0.2);padding:1px 3px;border-radius:3px;font-weight:bold">GM</span>` : ''}
+              <input type="number" class="input" style="width:36px;height:20px;padding:0;text-align:center;font-size:0.8rem;font-weight:bold;color:${isOverridden?'var(--gold)':c};border-color:${isOverridden?'var(--gold)':'transparent'};background:rgba(0,0,0,0.3)" value="${v}" placeholder="Auto" onchange="overrideStat(${p.id}, '${s}', this.value)">
+            </div>
+          </div>
+          <div class="stat-bar-wrap" style="height:5px"><div class="stat-bar" style="width:${pct2}%;background:${isOverridden?'var(--gold)':c};box-shadow:0 0 5px ${isOverridden?'var(--gold)':c}60"></div></div>
+        </div>`;
+      }).join('')} 
     </div> 
+
     ${p.traitLevel?`<div style="margin-top:10px;padding:5px 10px;background:rgba(138,90,220,0.1);border-radius:6px;font-size:0.68rem;color:${TRAIT_TIERS.find(t=>t.level===p.traitLevel)?.color||'var(--purple-light)'};font-family:Arial,sans-serif">Trait: ${p.traitLevel}</div>`:''} 
   </div> 
   ${p.repPassive?`<div style="background:rgba(10,8,30,0.8);border-left:2px solid var(--gold);padding:6px 10px;font-size:0.66rem;color:#bbb;margin-bottom:6px;border-radius:0 6px 6px 0;font-family:Arial,sans-serif"><span style="color:var(--gold);font-weight:bold">✦ Rep: </span>${esc(p.repPassive)}</div>`:''} 
